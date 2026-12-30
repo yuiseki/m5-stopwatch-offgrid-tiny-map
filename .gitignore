@@ -1,0 +1,6 @@
+.pio/
+*.log
+*.pmtiles
+*.ppm
+firmware/*.bin
+__pycache__/
