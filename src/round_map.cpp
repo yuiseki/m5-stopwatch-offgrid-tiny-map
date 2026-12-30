@@ -110,16 +110,26 @@ void TileCache::done(Slot *s, bool ok) { s->ready = ok; s->used = ++clock_; }
 void TileCache::clear() { for (int i = 0; i < n_; i++) s_[i].ready = false; }
 int TileCache::ready() const { int k = 0; for (int i = 0; i < n_; i++) k += s_[i].ready; return k; }
 
+// roundSpan() for every row, worked out once: compose() needs each row several times a frame
+static const int ROWS = 480;
+static int16_t sA[ROWS], sB[ROWS];
+static void spans(int w, int h) {
+  static int forW = 0, forH = 0;
+  if (forW == w && forH == h) return;
+  for (int y = 0; y < h && y < ROWS; y++) { int a, b; roundSpan(y, w, h, &a, &b); sA[y] = (int16_t)a; sB[y] = (int16_t)b; }
+  forW = w; forH = h;
+}
+
 // Copies the part [u, u+side) x [v, v+side) of a tile onto the square of `size` px at (sx, sy)
 static void blit(uint16_t *fb, const Camera &c, const uint16_t *px, int u, int v, int side, int sx, int sy, int size) {
   const int y0 = sy < 0 ? 0 : sy, y1 = sy + size > c.h ? c.h : sy + size;
   for (int y = y0; y < y1; y++) {
-    int a, b; roundSpan(y, c.w, c.h, &a, &b);
+    int a = sA[y], b = sB[y];
     if (a < sx) a = sx;
     if (b > sx + size) b = sx + size;
     if (a >= b) continue;
     uint16_t *d = fb + (long)y * c.w;
-    const uint16_t *s = px ? px + (v + (y - sy) * side / size) * 256 + u : nullptr;
+    const uint16_t *s = px + (v + (y - sy) * side / size) * 256 + u;
     if (side == size) memcpy(d + a, s + (a - sx), (size_t)(b - a) * 2);
     else for (int x = a; x < b; x++) d[x] = s[(x - sx) * side / size];
   }
@@ -127,7 +137,7 @@ static void blit(uint16_t *fb, const Camera &c, const uint16_t *px, int u, int v
 
 static void fill(uint16_t *fb, const Camera &c, int sx, int sy, uint16_t color) {
   for (int y = sy < 0 ? 0 : sy; y < sy + 256 && y < c.h; y++) {
-    int a, b; roundSpan(y, c.w, c.h, &a, &b);
+    int a = sA[y], b = sB[y];
     if (a < sx) a = sx;
     if (b > sx + 256) b = sx + 256;
     for (int x = a; x < b; x++) fb[(long)y * c.w + x] = color;
@@ -135,13 +145,15 @@ static void fill(uint16_t *fb, const Camera &c, int sx, int sy, uint16_t color) 
 }
 
 int compose(uint16_t *fb, const Camera &c, TileCache &cache, uint16_t background) {
+  if (c.h > ROWS) return 0;
+  spans(c.w, c.h);
   Placed vis[16];
   const int n = visibleTiles(c, vis, 16);
   int waiting = 0;
   // Above and below the world, which only zoom 1 can show
   const int32_t top = c.top(), size = geoWorldSize(c.z);
   for (int y = 0; y < c.h; y++) if (top + y < 0 || top + y >= size) {
-    int a, b; roundSpan(y, c.w, c.h, &a, &b);
+    int a = sA[y], b = sB[y];
     for (int x = a; x < b; x++) fb[(long)y * c.w + x] = background;
   }
   for (int i = 0; i < n; i++) {

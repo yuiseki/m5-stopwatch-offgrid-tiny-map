@@ -128,13 +128,31 @@ static uint32_t gLastInput = 0;
 static int gBright = 2;                          // 2 full, 1 dimmed, 0 off
 static uint32_t gFrames = 0, gComposeMs = 0, gLabelMs = 0, gPushMs = 0;
 
-static int textW(const char *s) { return gFrame.textWidth(s); }
-
-static void halo(const char *s, int x, int y) {
-  gFrame.setTextColor(TFT_WHITE);
-  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (dx || dy) gFrame.drawString(s, x + dx, y + dy);
-  gFrame.setTextColor(TFT_BLACK);
-  gFrame.drawString(s, x, y);
+// Black text with a white edge. The text is drawn once, into a small mask in internal RAM, and
+// the edge is made from the mask: drawing the text nine times took most of the frame
+static M5Canvas gMask;
+static int textW(const char *s) { return gMask.textWidth(s); }
+static const int MASK_W = 320, MASK_H = 26;
+static void halo(const char *s, int cx, int cy) {
+  int w = gMask.textWidth(s) + 4;
+  if (w > MASK_W) w = MASK_W;
+  gMask.fillRect(0, 0, w, MASK_H, 0);
+  gMask.drawString(s, w / 2, MASK_H / 2);
+  const uint8_t *m = (const uint8_t *)gMask.getBuffer();
+  uint16_t *fb = (uint16_t *)gFrame.getBuffer();
+  const int W = gFrame.width(), H = gFrame.height(), x0 = cx - w / 2, y0 = cy - MASK_H / 2;
+  for (int y = 1; y < MASK_H - 1; y++) {
+    if (y0 + y < 0 || y0 + y >= H) continue;
+    const uint8_t *r = m + y * MASK_W;
+    uint16_t *d = fb + (y0 + y) * W + x0;
+    // l, c, n: whether the columns x-1, x and x+1 are set in one of the rows y-1 to y+1
+    uint8_t l = 0, c = r[-MASK_W] | r[0] | r[MASK_W];
+    for (int x = 0; x < w - 1; x++) {
+      const uint8_t n = r[x + 1 - MASK_W] | r[x + 1] | r[x + 1 + MASK_W];
+      if ((l | c | n) && x0 + x >= 0 && x0 + x < W) d[x] = r[x] ? 0x0000 : 0xFFFF;
+      l = c; c = n;
+    }
+  }
 }
 
 static void drawFrame() {
@@ -143,8 +161,7 @@ static void drawFrame() {
   const uint16_t bg = VtRender::background();
   compose((uint16_t *)gFrame.getBuffer(), gCam, gCache, (uint16_t)(bg << 8 | bg >> 8));
   const uint32_t t1 = millis();
-  gFrame.setFont(&fonts::lgfxJapanGothic_20);
-  gFrame.setTextDatum(textdatum_t::middle_center);
+  gMask.setFont(&fonts::lgfxJapanGothic_20);
   ScreenLabel lab[24];
   const int n = placeLabels(gCam, gCache, 20, textW, lab, 24);
   for (int i = 0; i < n; i++) halo(lab[i].text, lab[i].x, lab[i].y);
@@ -152,12 +169,12 @@ static void drawFrame() {
   if (gInfo) {
     char s[64]; double la, lo; gCam.latLon(&la, &lo);
     gFrame.drawFastHLine(cx - 8, cy, 17, TFT_RED); gFrame.drawFastVLine(cx, cy - 8, 17, TFT_RED);
-    gFrame.setFont(&fonts::lgfxJapanGothic_16);
+    gMask.setFont(&fonts::lgfxJapanGothic_16);
     snprintf(s, sizeof(s), "z%d  %.4f, %.4f", gCam.z, la, lo); halo(s, cx, gCam.h - 62);
     halo("(C) OpenMapTiles", cx, gCam.h - 42); halo("(C) OpenStreetMap", cx, gCam.h - 24);
   }
   if (!strcmp(gSource, "none")) {
-    gFrame.setFont(&fonts::lgfxJapanGothic_20);
+    gMask.setFont(&fonts::lgfxJapanGothic_20);
     halo("No map", cx, cy - 14);
     halo(gBase, cx, cy + 14);
   }
@@ -267,7 +284,10 @@ void setup() {
   gFrame.setPsram(true); gFrame.setColorDepth(16);
   gCanvas = gFrame.createSprite(gCam.w, gCam.h) != nullptr;
   if (gCanvas) gFrame.fillSprite(TFT_BLACK);
-  bool ok = gCanvas && inf::reserveWindow() && gUart.begin();
+  gMask.setPsram(false); gMask.setColorDepth(8);
+  const bool mask = gMask.createSprite(MASK_W, MASK_H) != nullptr;
+  gMask.setTextDatum(textdatum_t::middle_center); gMask.setTextColor(TFT_WHITE);
+  bool ok = gCanvas && mask && inf::reserveWindow() && gUart.begin();
   for (Slot &s : gSlots) {
     s.px = (uint16_t *)big(256 * 256 * 2);
     s.labels = (TileLabels *)big(sizeof(TileLabels));

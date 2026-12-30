@@ -8,10 +8,9 @@ network, no tile server, no pre-rendered images. It is the sibling of
 [m5-cardputer-offgrid-tiny-map](https://github.com/yuiseki/m5-cardputer-offgrid-tiny-map) and
 shares its tile reader and renderer.
 
-**Status: in preparation.** The microSD card needs a StopWatch Base (BS or BSCN), which is not on
-sale yet. Until then the map runs from a small archive in the StopWatch's own flash. The firmware
-builds and its parts are tested on a computer; it has not run on a StopWatch yet, and the card
-path has never met a real Base.
+**Status: in preparation.** It runs on a StopWatch from a small archive in the StopWatch's own
+flash. The microSD card needs a StopWatch Base (BS or BSCN), which is not on sale yet: that path is
+written and tested against a model, and has never met a real Base.
 
 ## Controls
 
