@@ -2,9 +2,14 @@
 
 > The whole planet offline, on a round screen, under your finger.
 
-![The map on the StopWatch: zooming into Tokyo, dragging, zooming out](docs/images/demo.gif)
+[![Dragging and zooming the map with a finger](docs/images/hands-on.gif)](docs/video/hands-on.mp4)
 
-Every picture here was drawn by the StopWatch and read back over USB. In the animation the red dot
+**Real speed, no network.** [Watch the whole video](docs/video/hands-on.mp4) (49 seconds, from the
+power button on).
+
+![Zooming into Tokyo, dragging, zooming out, as drawn on the screen](docs/images/demo.gif)
+
+Every picture from here on was drawn by the StopWatch and read back over USB. In this animation the red dot
 stands for the finger, and it was put together one frame at a time: it does not show the real speed.
 
 | | | |
