@@ -169,8 +169,9 @@ static void loaderTask(void *) {
 
 // ---- core 1 ---------------------------------------------------------------
 static Gesture gGesture;
-static bool gInfo = true;
-static uint32_t gInfoUntil = 8000;               // shown at the start, with the attribution
+static bool gInfo = false;                       // a tap shows the position and the attribution
+static uint32_t gSplashAt = 0;                   // the title is on the screen since then. 0: no longer
+static int gWaiting = 0;                         // tiles the last frame had to do without
 static uint32_t gLastInput = 0;
 static int gBright = 2;                          // 2 full, 1 dimmed, 0 off
 static uint32_t gFrames = 0, gComposeMs = 0, gLabelMs = 0, gPushMs = 0;
@@ -202,11 +203,27 @@ static void halo(const char *s, int cx, int cy) {
   }
 }
 
+// The title and the attribution. OpenStreetMap accepts a splash screen where space is short.
+// It is up while the first tiles are drawn, so it costs no time
+static void drawSplash() {
+  const int cx = gCam.w / 2, cy = gCam.h / 2;
+  gFrame.fillSprite(TFT_BLACK);
+  gFrame.setTextDatum(textdatum_t::middle_center);
+  const auto line = [&](const char *t, int y, const lgfx::IFont *f, uint16_t c) { gFrame.setTextColor(c); gFrame.drawString(t, cx, y, f); };
+  line("Offgrid Tiny Map", cy - 74, &fonts::lgfxJapanGothic_36, TFT_WHITE);
+  line("version " APP_VER_STR, cy - 38, &fonts::lgfxJapanGothic_20, TFT_LIGHTGREY);
+  gFrame.fillRect(cx - 60, cy - 10, 120, 2, TFT_DARKGREY);
+  line("© OpenStreetMap contributors", cy + 24, &fonts::lgfxJapanGothic_24, TFT_WHITE);
+  line("openstreetmap.org/copyright", cy + 54, &fonts::lgfxJapanGothic_20, TFT_LIGHTGREY);
+  line("© OpenMapTiles", cy + 90, &fonts::lgfxJapanGothic_20, TFT_WHITE);
+  gFrame.pushSprite(0, 0);
+}
+
 static void drawFrame() {
   const uint32_t t0 = millis();
   Lock l;                                        // the loader waits, at most for one frame
   const uint16_t bg = VtRender::background();
-  compose((uint16_t *)gFrame.getBuffer(), gCam, gCache, (uint16_t)(bg << 8 | bg >> 8));
+  gWaiting = compose((uint16_t *)gFrame.getBuffer(), gCam, gCache, (uint16_t)(bg << 8 | bg >> 8));
   const uint32_t t1 = millis();
   gMask.setFont(&fonts::lgfxJapanGothic_20);
   ScreenLabel lab[24];
@@ -218,7 +235,7 @@ static void drawFrame() {
     gFrame.drawFastHLine(cx - 8, cy, 17, TFT_RED); gFrame.drawFastVLine(cx, cy - 8, 17, TFT_RED);
     gMask.setFont(&fonts::lgfxJapanGothic_16);
     snprintf(s, sizeof(s), "z%d  %.4f, %.4f", gCam.z, la, lo); halo(s, cx, gCam.h - 62);
-    halo("(C) OpenMapTiles", cx, gCam.h - 42); halo("(C) OpenStreetMap", cx, gCam.h - 24);
+    halo("© OpenMapTiles", cx, gCam.h - 42); halo("© OpenStreetMap", cx, gCam.h - 24);
   }
   if (!strcmp(gSource, "none")) {
     gMask.setFont(&fonts::lgfxJapanGothic_20);
@@ -255,7 +272,7 @@ static void touch() {
   const GestureOut g = gGesture.update(millis(), down, x, y);
   if (g.dx || g.dy) { Lock l; gCam.pan(g.dx, g.dy); gDirty = true; }
   if (g.doubleTap) zoomBy(1, g.x, g.y);
-  if (g.tap) { gInfo = !gInfo; gInfoUntil = 0; gDirty = true; }
+  if (g.tap) { gInfo = !gInfo; gDirty = true; }
 }
 
 static void screenshot() {
@@ -303,6 +320,9 @@ static void command(const char *c) {
     p.end(); Serial.println("ok bootlog");
   }
 #endif
+  else if (sscanf(c, "pan %d %d", &a, &b) == 2) { Lock l; gCam.pan(a, b); gDirty = true; Serial.println("ok pan"); }
+  else if (!strcmp(c, "splash")) { drawSplash(); Serial.println("ok splash"); }       // until the next frame
+  else if (!strcmp(c, "waiting")) Serial.printf("ok waiting %d\n", gDirty ? 99 : gWaiting);
   else if (!strcmp(c, "panel"))
     Serial.printf("ok panel refreshes=%d/200ms was=%02x reset=%d wake=%02x probe=%lu first=%lu full=%lu ms\n", panelRefreshes(200), gPanelWas & 0xFF,
                   (int)esp_reset_reason(), M5.In_I2C.readRegister8(PM1_ADDR, 0x05, 100000),
@@ -337,21 +357,18 @@ void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
   M5.Display.setBrightness(160);
-  M5.Display.setTextDatum(textdatum_t::middle_center);
-  M5.Display.drawString("Offgrid Tiny Map " APP_VER_STR, M5.Display.width() / 2, M5.Display.height() / 2, &fonts::lgfxJapanGothic_24);
-  const uint32_t splash = millis();
+  gCam.w = M5.Display.width(); gCam.h = M5.Display.height();
+  gCam.center(20, 0);
+  gFrame.setPsram(true); gFrame.setColorDepth(16);
+  gCanvas = gFrame.createSprite(gCam.w, gCam.h) != nullptr;
+  if (gCanvas) drawSplash();
+  gSplashAt = millis();
   bootNote("splash");
   Serial.begin(115200);
   Serial.setTxTimeoutMs(20);                     // nobody listening must not stop the map
   M5.In_I2C.bitOn(PM1_ADDR, PM1_PWR_CFG, PM1_DCDC_EN, 100000);
   gLock = xSemaphoreCreateMutex();
   { Preferences p; if (p.begin("map", true)) { const String s = p.getString("lang", "en"); if (langOk(s.c_str())) strlcpy(gLang, s.c_str(), sizeof(gLang)); p.end(); } }
-
-  gCam.w = M5.Display.width(); gCam.h = M5.Display.height();
-  gCam.center(20, 0);
-  gFrame.setPsram(true); gFrame.setColorDepth(16);
-  gCanvas = gFrame.createSprite(gCam.w, gCam.h) != nullptr;
-  if (gCanvas) gFrame.fillSprite(TFT_BLACK);
   gMask.setPsram(false); gMask.setColorDepth(8);
   const bool mask = gMask.createSprite(MASK_W, MASK_H) != nullptr;
   gMask.setTextDatum(textdatum_t::middle_center); gMask.setTextColor(TFT_WHITE);
@@ -362,7 +379,7 @@ void setup() {
     ok = ok && s.px && s.labels;
   }
   if (!ok) { M5.Display.print("out of memory"); Serial.println("[boot] out of memory"); for (;;) delay(1000); }
-  Serial.printf("[boot] splash %lu, ready %lu ms, %s board=%d display %dx%d psram free %u\n", (unsigned long)splash, (unsigned long)millis(), APP_VER_STR, (int)M5.getBoard(), gCam.w, gCam.h, (unsigned)ESP.getFreePsram());
+  Serial.printf("[boot] splash %lu, ready %lu ms, %s board=%d display %dx%d psram free %u\n", (unsigned long)gSplashAt, (unsigned long)millis(), APP_VER_STR, (int)M5.getBoard(), gCam.w, gCam.h, (unsigned)ESP.getFreePsram());
   xTaskCreatePinnedToCore(loaderTask, "loader", 20480, nullptr, 1, nullptr, 0);
 }
 
@@ -380,9 +397,13 @@ void loop() {
     noted = true; char t[40]; snprintf(t, sizeof(t), "was=%02x te=%d full", gPanelWas & 0xFF, panelRefreshes(200)); bootNote(t);
   }
 #endif
-  if (gInfoUntil && millis() > gInfoUntil) { gInfoUntil = 0; gInfo = false; gDirty = true; }
+  if (gSplashAt) {                               // until the first view is complete, and long enough to read
+    const uint32_t t = millis() - gSplashAt;
+    if (t < 2500 || (t < 8000 && !gFullMs && strcmp(gSource, "none"))) { gLastInput = millis(); delay(5); return; }
+    gSplashAt = 0; gDirty = true;
+  }
   const uint32_t idle = millis() - gLastInput;   // an AMOLED should not show one picture for hours
   bright(idle > 180000 ? 0 : idle > 60000 ? 1 : 2);
-  if (gDirty && gBright && (strcmp(gSource, "none") || millis() > 3000)) { gDirty = false; drawFrame(); }   // the title stays until there is a map
+  if (gDirty && gBright) { gDirty = false; drawFrame(); }
   else delay(5);
 }

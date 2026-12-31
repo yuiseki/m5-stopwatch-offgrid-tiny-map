@@ -2,6 +2,16 @@
 
 > The whole planet offline, on a round screen, under your finger.
 
+![The map on the StopWatch: zooming into Tokyo, dragging, zooming out](docs/images/demo.gif)
+
+Every picture here was drawn by the StopWatch and read back over USB. In the animation the red dot
+stands for the finger, and it was put together one frame at a time: it does not show the real speed.
+
+| | | |
+|---|---|---|
+| ![World](docs/images/world.png) | ![Japan](docs/images/japan.png) | ![Tokyo, zoom 14](docs/images/tokyo.png) |
+| ![Tokyo Station, zoom 16](docs/images/station.png) | ![Tokyo in Japanese](docs/images/tokyo-ja.png) | ![Start screen](docs/images/splash.png) |
+
 An offline vector map for the [M5Stack StopWatch](https://docs.m5stack.com/en/core/StopWatch)
 (ESP32-S3R8, 1.75" round AMOLED, touch). It draws plain PMTiles vector tiles on the device: no
 network, no tile server, no pre-rendered images. It is the sibling of
@@ -26,7 +36,7 @@ goes dark after three; a touch wakes it.
 
 The power button belongs to the power chip: one click restarts, a double click switches off. **Held
 down, it enters download mode, and the screen stays dark** until it is clicked once. After a restart
-the title shows in about one second and the whole map in under four.
+the title and the attribution show in about one second, and the whole map in under four.
 
 ## Build and try it without a Base
 
@@ -57,9 +67,10 @@ not be joined to a battery Base**.
 * The microSD slot is off until a small chip on the Base is told to switch it on, over one wire.
 
 Serial commands, one per line: `stat`, `center LAT LON`, `zoom N`, `lang ja`, `drag X0 Y0 X1 Y1 MS`,
-`dtap X Y`, `shot`, `panel`, `reboot`. A build with `-DBOOT_LOG` keeps a record of the last 24 starts;
+`dtap X Y`, `pan DX DY`, `splash`, `waiting`,
+`shot`, `panel`, `reboot`. A build with `-DBOOT_LOG` keeps a record of the last 24 starts;
 `bootlog` prints it. Opening the USB port of a board that has just started resets it, so a start
-cannot be watched from outside.
+cannot be watched from outside. `tools/shots.py` takes the pictures.
 
 ## Licence
 
