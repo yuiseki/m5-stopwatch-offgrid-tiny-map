@@ -40,18 +40,27 @@ the title and the attribution show in about one second, and the whole map in und
 
 ## Build and try it without a Base
 
+    git clone https://github.com/yuiseki/m5-stopwatch-offgrid-tiny-map
+    cd m5-stopwatch-offgrid-tiny-map
+    curl -o tokyo.pmtiles https://z.yuiseki.net/static/m5-stopwatch/tokyo-z0-14/map.pmtiles
     ~/.platformio/penv/bin/pio run -t upload --upload-port PORT
-    tools/flash-map.sh cut planet.pmtiles 139.735,35.650,139.805,35.718 tokyo.pmtiles
     tools/flash-map.sh write PORT tokyo.pmtiles
 
-The `map` partition holds 12.9 MiB: the centre of a city to zoom 14, with the wide zooms around it.
+That map (11 MB) is central Tokyo to zoom 14, with the wide zooms around it. **This replaces
+whatever is on the StopWatch**, so back up the flash first if you want it again.
+
+For another city, cut your own from a planet archive. The `map` partition holds 12.9 MiB:
+
+    tools/flash-map.sh cut planet.pmtiles WEST,SOUTH,EAST,NORTH city.pmtiles
 
 ## With a Base
 
-Put `map.pmtiles` on a FAT32 card, or a planet split by `tools/split-pmtiles.sh` into
-`map.pmtiles.000`, `.001` and so on. The card is found when the Base is put on, and is used instead
-of the flash. See [docs/base.md](docs/base.md) for the wiring, and for **which StopWatch must
-not be joined to a battery Base**.
+Put a map on a FAT32 card as `map.pmtiles`. The world to zoom 8 is ready to download:
+[map.pmtiles](https://z.yuiseki.net/static/m5-stopwatch/planet-z0-8/map.pmtiles) (681 MB). For
+every street on Earth, split a planet with `tools/split-pmtiles.sh` into `map.pmtiles.000`, `.001`
+and so on. The card is found when the Base is put on, and is used instead of the flash. See
+[docs/base.md](docs/base.md) for the wiring, and for **which StopWatch must not be joined to a
+battery Base**.
 
 ## Tests
 
