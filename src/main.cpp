@@ -6,6 +6,7 @@
 #include <M5Unified.h>
 #include <Preferences.h>
 #include <SPI.h>
+#include <Wire.h>
 #include <esp_rom_crc.h>
 
 #include "b64.h"
@@ -23,7 +24,7 @@
 
 // The slot of the BS and BSCN Bases. On the BSCN, the NFC chip shares these wires
 static const int TF_SCK = 3, TF_MOSI = 4, TF_MISO = 5, TF_CS = 6, NFC_CS = 9;
-static const uint8_t PM1_ADDR = 0x6E, PM1_PWR_CFG = 0x06, PM1_DCDC_EN = 0x02;    // 3V3_L2, which feeds the Base
+static const uint8_t PM1_ADDR = 0x6E, PM1_PWR_CFG = 0x06, PM1_DCDC_EN = 0x02, PM1_SYS_CMD = 0x0C;    // 3V3_L2, which feeds the Base
 
 static const int SLOTS = 32;                     // 4 MB of tiles
 static Slot gSlots[SLOTS];
@@ -32,6 +33,7 @@ static Camera gCam;
 static char gLang[4] = "en";
 static SemaphoreHandle_t gLock;
 static volatile bool gDirty = true;
+static volatile uint32_t gProbeMs = 0, gFirstMs = 0, gFullMs = 0;   // for `panel`: the start, step by step
 static volatile uint32_t gTiles = 0, gTileMs = 0, gFailed = 0, gLoaderStack = 0;
 static const char *volatile gSource = "none";    // "card", "flash" or "none"
 static const char *volatile gBase = "?";
@@ -41,6 +43,49 @@ static bool gCanvas = false;
 
 struct Lock { Lock() { xSemaphoreTake(gLock, portMAX_DELAY); } ~Lock() { xSemaphoreGive(gLock); } };
 static void *big(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+
+// ---- the panel's supply -----------------------------------------------------
+// A reset of the ESP32 leaves the panel powered, in whatever state it was, and the short reset
+// pulse of M5GFX does not always bring it back: the screen stays black while the map runs. So
+// the panel is switched off for a moment before M5.begin() switches it on. M5IOE1 (0x4F)
+// register 0x05 holds the output levels: bit 7 is the supply, bit 4 the panel's reset.
+static int gPanelWas = -1;                       // the register as found. -1: no answer
+static void panelOff() {
+  Wire.begin(47, 48, 100000);
+  for (int i = 0; i < 3 && gPanelWas < 0; i++) {
+    if (i) delay(5);
+    Wire.beginTransmission(0x4F); Wire.write(0x05);
+    if (Wire.endTransmission(true) == 0 && Wire.requestFrom(0x4F, 1) == 1) gPanelWas = Wire.read();
+  }
+  if (gPanelWas > 0 && gPanelWas != 0xFF && (gPanelWas & 0x80)) {   // 0xFF: only just powered
+    Wire.beginTransmission(0x4F); Wire.write(0x05); Wire.write((uint8_t)(gPanelWas & ~0x90)); Wire.endTransmission();
+    delay(200);
+  }
+  Wire.end();
+}
+
+// The panel raises TE (G38) once per refresh. No pulses: it is not showing anything
+static int panelRefreshes(uint32_t ms) {
+  int n = 0; bool was = digitalRead(38);
+  for (const uint32_t t0 = millis(); millis() - t0 < ms;) { const bool v = digitalRead(38); n += v && !was; was = v; }
+  return n;
+}
+
+#ifdef BOOT_LOG
+// Opening the USB port of a board that has just been plugged in or switched on resets it, so a
+// start cannot be watched from outside. It is written down instead; `bootlog` reads it back.
+static uint32_t gBootNo = 0;
+static void bootNote(const char *step) {
+  Preferences p; p.begin("boot", false);
+  if (!gBootNo) { gBootNo = p.getUInt("n", 0) + 1; p.putUInt("n", gBootNo); }
+  char k[8]; snprintf(k, sizeof(k), "b%u", (unsigned)(gBootNo % 24));
+  String v = step[0] == '#' ? String("#") + gBootNo + " reason=" + (int)esp_reset_reason() : p.getString(k, "");
+  if (step[0] != '#') v += String(" ") + step + "=" + millis();
+  p.putString(k, v); p.end();
+}
+#else
+static void bootNote(const char *) {}
+#endif
 
 // ---- core 0 ---------------------------------------------------------------
 static BaseUart gUart;
@@ -89,6 +134,7 @@ static void loaderTask(void *) {
       if (openCard() && sd.open()) { card = true; b = &sd; gSource = "card"; failsInARow = 0; firstView(gSd); }
       else if (!b && gFlash.open() && flash.open()) { b = &flash; gSource = "flash"; firstView(gFlash); }
       lastTry = millis();
+      if (!gProbeMs) gProbeMs = millis();
     }
     Slot *s = nullptr; char lang[4];
     if (b) {
@@ -98,7 +144,7 @@ static void loaderTask(void *) {
       memcpy(lang, gLang, sizeof(lang));
     }
     gLoaderStack = uxTaskGetStackHighWaterMark(nullptr);
-    if (!s) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
+    if (!s) { if (b && !gFullMs) gFullMs = millis(); vTaskDelay(pdMS_TO_TICKS(10)); continue; }
     const uint32_t t0 = millis();
     const TileBuilder::Result r = b->build(s->key, lang, s->px, s->labels);
     if (r != TileBuilder::Drawn) {
@@ -107,6 +153,7 @@ static void loaderTask(void *) {
     }
     if (r == TileBuilder::Failed) { gFailed = gFailed + 1; failsInARow++; } else failsInARow = 0;
     gTileMs = millis() - t0; gTiles = gTiles + 1;
+    if (!gFirstMs) gFirstMs = millis();
     {
       Lock l;
       gCache.done(s, !strcmp(lang, gLang));      // the language changed meanwhile: draw it again
@@ -249,7 +296,21 @@ static void command(const char *c) {
     { Lock l; strlcpy(gLang, c + 5, sizeof(gLang)); gCache.clear(); gDirty = true; }
     Preferences p; p.begin("map", false); p.putString("lang", gLang); p.end(); Serial.printf("ok lang %s\n", gLang);
   } else if (!strcmp(c, "esprec shot") || !strcmp(c, "shot")) screenshot();
-  else if (!strcmp(c, "stat")) {
+#ifdef BOOT_LOG
+  else if (!strcmp(c, "bootlog")) {
+    Preferences p; p.begin("boot", true); const uint32_t n = p.getUInt("n", 0);
+    for (uint32_t i = n > 23 ? n - 23 : 1; i <= n; i++) { char k[8]; snprintf(k, sizeof(k), "b%u", (unsigned)(i % 24)); Serial.println(p.getString(k, "-")); }
+    p.end(); Serial.println("ok bootlog");
+  }
+#endif
+  else if (!strcmp(c, "panel"))
+    Serial.printf("ok panel refreshes=%d/200ms was=%02x reset=%d wake=%02x probe=%lu first=%lu full=%lu ms\n", panelRefreshes(200), gPanelWas & 0xFF,
+                  (int)esp_reset_reason(), M5.In_I2C.readRegister8(PM1_ADDR, 0x05, 100000),
+                  (unsigned long)gProbeMs, (unsigned long)gFirstMs, (unsigned long)gFullMs);
+  else if (!strcmp(c, "reboot")) {                // by the power chip, as its button does
+    Serial.println("ok reboot"); Serial.flush(); delay(50);
+    M5.In_I2C.writeRegister8(PM1_ADDR, PM1_SYS_CMD, 0xA2, 100000);
+  } else if (!strcmp(c, "stat")) {
     Lock l;
     Serial.printf("ok stat ver=%s up=%lu source=%s base=%s heard=%d z=%d ready=%d tiles=%lu last=%lums failed=%lu "
                   "frames=%lu compose=%lu labels=%lu push=%lu heap=%u psram=%u stack=%u/%u bat=%d\n",
@@ -271,8 +332,15 @@ static void serialPoll() {
 }
 
 void setup() {
+  bootNote("#");
+  panelOff();
   auto cfg = M5.config();
   M5.begin(cfg);
+  M5.Display.setBrightness(160);
+  M5.Display.setTextDatum(textdatum_t::middle_center);
+  M5.Display.drawString("Offgrid Tiny Map " APP_VER_STR, M5.Display.width() / 2, M5.Display.height() / 2, &fonts::lgfxJapanGothic_24);
+  const uint32_t splash = millis();
+  bootNote("splash");
   Serial.begin(115200);
   Serial.setTxTimeoutMs(20);                     // nobody listening must not stop the map
   M5.In_I2C.bitOn(PM1_ADDR, PM1_PWR_CFG, PM1_DCDC_EN, 100000);
@@ -294,8 +362,7 @@ void setup() {
     ok = ok && s.px && s.labels;
   }
   if (!ok) { M5.Display.print("out of memory"); Serial.println("[boot] out of memory"); for (;;) delay(1000); }
-  M5.Display.setBrightness(160);
-  Serial.printf("[boot] %s board=%d display %dx%d psram free %u\n", APP_VER_STR, (int)M5.getBoard(), gCam.w, gCam.h, (unsigned)ESP.getFreePsram());
+  Serial.printf("[boot] splash %lu, ready %lu ms, %s board=%d display %dx%d psram free %u\n", (unsigned long)splash, (unsigned long)millis(), APP_VER_STR, (int)M5.getBoard(), gCam.w, gCam.h, (unsigned)ESP.getFreePsram());
   xTaskCreatePinnedToCore(loaderTask, "loader", 20480, nullptr, 1, nullptr, 0);
 }
 
@@ -307,9 +374,15 @@ void loop() {
     if (gBright) zoomBy(M5.BtnB.wasPressed() ? 1 : -1, gCam.w / 2, gCam.h / 2);        // yellow out, blue in
     gLastInput = millis();
   }
+#ifdef BOOT_LOG
+  static bool noted = false;
+  if (!noted && gFullMs && !gDirty) {
+    noted = true; char t[40]; snprintf(t, sizeof(t), "was=%02x te=%d full", gPanelWas & 0xFF, panelRefreshes(200)); bootNote(t);
+  }
+#endif
   if (gInfoUntil && millis() > gInfoUntil) { gInfoUntil = 0; gInfo = false; gDirty = true; }
   const uint32_t idle = millis() - gLastInput;   // an AMOLED should not show one picture for hours
   bright(idle > 180000 ? 0 : idle > 60000 ? 1 : 2);
-  if (gDirty && gBright) { gDirty = false; drawFrame(); }
+  if (gDirty && gBright && (strcmp(gSource, "none") || millis() > 3000)) { gDirty = false; drawFrame(); }   // the title stays until there is a map
   else delay(5);
 }

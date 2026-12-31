@@ -24,6 +24,10 @@ written and tested against a model, and has never met a real Base.
 The touch panel reports one finger, so there is no pinch. The screen dims after one minute and
 goes dark after three; a touch wakes it.
 
+The power button belongs to the power chip: one click restarts, a double click switches off. **Held
+down, it enters download mode, and the screen stays dark** until it is clicked once. After a restart
+the title shows in about one second and the whole map in under four.
+
 ## Build and try it without a Base
 
     ~/.platformio/penv/bin/pio run -t upload --upload-port PORT
@@ -53,7 +57,9 @@ not be joined to a battery Base**.
 * The microSD slot is off until a small chip on the Base is told to switch it on, over one wire.
 
 Serial commands, one per line: `stat`, `center LAT LON`, `zoom N`, `lang ja`, `drag X0 Y0 X1 Y1 MS`,
-`dtap X Y`, `shot`.
+`dtap X Y`, `shot`, `panel`, `reboot`. A build with `-DBOOT_LOG` keeps a record of the last 24 starts;
+`bootlog` prints it. Opening the USB port of a board that has just started resets it, so a start
+cannot be watched from outside.
 
 ## Licence
 
