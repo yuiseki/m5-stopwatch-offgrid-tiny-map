@@ -41,7 +41,8 @@ the title and the attribution show in about one second, and the whole map in und
 ## Try it: one file, no card
 
 The file holds the firmware and a map of central Tokyo to zoom 14. **It replaces whatever is on
-the StopWatch**; M5Stack's own firmware can be put back with M5Burner.
+the StopWatch**. M5Stack offers its own firmware, the StopWatch User Demo, on the
+[product page](https://docs.m5stack.com/en/core/StopWatch).
 
 1. Download `StopWatchMaps-VERSION-full.bin` from
    [Releases](https://github.com/yuiseki/m5-stopwatch-offgrid-tiny-map/releases) (15 MB).
