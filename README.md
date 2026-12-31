@@ -38,20 +38,38 @@ The power button belongs to the power chip: one click restarts, a double click s
 down, it enters download mode, and the screen stays dark** until it is clicked once. After a restart
 the title and the attribution show in about one second, and the whole map in under four.
 
-## Build and try it without a Base
+## Try it: one file, no card
+
+The file holds the firmware and a map of central Tokyo to zoom 14. **It replaces whatever is on
+the StopWatch**; M5Stack's own firmware can be put back with M5Burner.
+
+1. Download `StopWatchMaps-VERSION-full.bin` from
+   [Releases](https://github.com/yuiseki/m5-stopwatch-offgrid-tiny-map/releases) (15 MB).
+2. Connect the StopWatch by USB, and write the file. It takes about two minutes:
+
+   ```sh
+   pip install esptool
+   esptool --chip esp32s3 write-flash 0x0 StopWatchMaps-VERSION-full.bin
+   ```
+
+   If no serial port shows up, hold the power button until the green LED blinks: that is
+   download mode. Click the button once when the file is written.
+
+To update later and keep the map, write `StopWatchMaps-VERSION-app.bin` at `0x10000` instead.
+
+## Build it, or bring another city
 
     git clone https://github.com/yuiseki/m5-stopwatch-offgrid-tiny-map
     cd m5-stopwatch-offgrid-tiny-map
-    curl -o tokyo.pmtiles https://z.yuiseki.net/static/m5-stopwatch/tokyo-z0-14/map.pmtiles
     ~/.platformio/penv/bin/pio run -t upload --upload-port PORT
+    curl -o tokyo.pmtiles https://z.yuiseki.net/static/m5-stopwatch/tokyo-z0-14/map.pmtiles
     tools/flash-map.sh write PORT tokyo.pmtiles
-
-That map (11 MB) is central Tokyo to zoom 14, with the wide zooms around it. **This replaces
-whatever is on the StopWatch**, so back up the flash first if you want it again.
 
 For another city, cut your own from a planet archive. The `map` partition holds 12.9 MiB:
 
     tools/flash-map.sh cut planet.pmtiles WEST,SOUTH,EAST,NORTH city.pmtiles
+
+`tools/make-release.sh city.pmtiles` puts firmware and map into one file.
 
 ## With a Base
 

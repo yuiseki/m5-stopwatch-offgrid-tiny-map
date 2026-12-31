@@ -2,5 +2,5 @@
 *.log
 *.pmtiles
 *.ppm
-firmware/*.bin
+firmware/
 __pycache__/
